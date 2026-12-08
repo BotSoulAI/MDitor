@@ -8,14 +8,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // 处理系统“打开文件”事件：双击 .md 文件、Finder 打开方式、open 命令等。
-    // 同步处理文件；SwiftUI 收到打开文档事件时还会额外创建一个文档窗口，
-    // 在下一个 runloop 里把它关闭，保证始终只有一个窗口。
+    // 同步处理文件；SwiftUI 收到打开文档事件时可能会额外创建一个文档窗口，
+    // 在下一个 runloop 里仅在存在多余窗口时关闭，避免冷启动误关唯一主窗口。
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
         let existingWindows = Set(NSApp.windows.map(\.windowNumber))
         EditorState.shared.handleOpen(url: url)
         DispatchQueue.main.async {
+            guard NSApp.windows.count > 1 else { return }
             for window in NSApp.windows where !existingWindows.contains(window.windowNumber) {
+                guard NSApp.windows.count > 1 else { break }
                 window.close()
             }
         }

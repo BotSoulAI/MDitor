@@ -33,8 +33,10 @@ struct MarkdownTextView: NSViewRepresentable {
         // 文本容器宽度跟随视图：窗口缩放时实时换行，而不是宽度确定后才重排
         tv.textContainer?.widthTracksTextView = true
         tv.textContainer?.containerSize = NSSize(width: tv.frame.width, height: .greatestFiniteMagnitude)
-        // 窗口缩放过程中强制按当前宽度重新排版
-        NotificationCenter.default.addObserver(
+        // 显式开启 frame 变更通知并保存观察者 token，避免视图销毁后泄漏
+        scroll.postsFrameChangedNotifications = true
+        context.coordinator.removeObserver()
+        context.coordinator.frameObserver = NotificationCenter.default.addObserver(
             forName: NSView.frameDidChangeNotification, object: scroll, queue: .main
         ) { [weak scroll] _ in
             guard let scroll,
@@ -62,8 +64,24 @@ struct MarkdownTextView: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        coordinator.removeObserver()
+    }
+
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: MarkdownTextView?
+        var frameObserver: NSObjectProtocol?
+
+        func removeObserver() {
+            if let observer = frameObserver {
+                NotificationCenter.default.removeObserver(observer)
+                frameObserver = nil
+            }
+        }
+
+        deinit {
+            removeObserver()
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView, let parent else { return }

@@ -8,24 +8,33 @@ final class ScrollSync {
 
     weak var editorScroll: NSScrollView?
     weak var previewScroll: NSScrollView?
+    private var editorObserver: NSObjectProtocol?
+    private var previewObserver: NSObjectProtocol?
     private var isSyncing = false
 
     private init() {}
 
     /// 注册编辑区滚动视图并监听其滚动（由 MarkdownTextView 调用）
     func registerEditor(_ scroll: NSScrollView) {
+        if let old = editorObserver {
+            NotificationCenter.default.removeObserver(old)
+        }
         editorScroll = scroll
-        observe(scroll) { [weak self] in self?.editorDidScroll() }
+        editorObserver = observe(scroll) { [weak self] in self?.editorDidScroll() }
     }
 
     /// 注册预览区滚动视图并监听其滚动（由 PreviewScrollView 调用）
     func registerPreview(_ scroll: NSScrollView) {
+        if let old = previewObserver {
+            NotificationCenter.default.removeObserver(old)
+        }
         previewScroll = scroll
-        observe(scroll) { [weak self] in self?.previewDidScroll() }
+        previewObserver = observe(scroll) { [weak self] in self?.previewDidScroll() }
     }
 
-    private func observe(_ scroll: NSScrollView, _ handler: @escaping () -> Void) {
-        NotificationCenter.default.addObserver(
+    private func observe(_ scroll: NSScrollView, _ handler: @escaping () -> Void) -> NSObjectProtocol {
+        scroll.contentView.postsBoundsChangedNotifications = true
+        return NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: scroll.contentView,
             queue: .main

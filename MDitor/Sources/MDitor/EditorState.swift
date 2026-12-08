@@ -15,11 +15,21 @@ final class EditorState: ObservableObject {
 
     /// 是否显示编辑区（默认关闭：打开即纯预览，点击按钮进入编辑）
     @Published var showEditor: Bool {
-        didSet { UserDefaults.standard.set(showEditor, forKey: "MDitor.showEditor") }
+        didSet {
+            if !showEditor && !showPreview {
+                showPreview = true
+            }
+            UserDefaults.standard.set(showEditor, forKey: "MDitor.showEditor")
+        }
     }
     /// 是否显示预览区
     @Published var showPreview = true {
-        didSet { UserDefaults.standard.set(showPreview, forKey: "MDitor.showPreview") }
+        didSet {
+            if !showEditor && !showPreview {
+                showEditor = true
+            }
+            UserDefaults.standard.set(showPreview, forKey: "MDitor.showPreview")
+        }
     }
 
     /// 指向当前活动的 NSTextView（由 MarkdownTextView 维护）
@@ -36,8 +46,13 @@ final class EditorState: ObservableObject {
     var lineCount: Int { text.isEmpty ? 0 : text.components(separatedBy: "\n").count }
 
     private init() {
-        showEditor = UserDefaults.standard.bool(forKey: "MDitor.showEditor")
-        showPreview = UserDefaults.standard.object(forKey: "MDitor.showPreview") as? Bool ?? true
+        let initialEditor = UserDefaults.standard.bool(forKey: "MDitor.showEditor")
+        var initialPreview = UserDefaults.standard.object(forKey: "MDitor.showPreview") as? Bool ?? true
+        if !initialEditor && !initialPreview {
+            initialPreview = true
+        }
+        showEditor = initialEditor
+        showPreview = initialPreview
         if let path = UserDefaults.standard.string(forKey: "MDitor.lastFile"),
            FileManager.default.fileExists(atPath: path) {
             openFile(url: URL(fileURLWithPath: path))
@@ -59,6 +74,8 @@ final class EditorState: ObservableObject {
         fileURL = nil
         isDirty = false
         textView?.string = ""
+        textView?.undoManager?.removeAllActions()
+        ScrollSync.shared.reset()
     }
 
     func openDocument() {
@@ -100,8 +117,10 @@ final class EditorState: ObservableObject {
             text = decoded.replacingOccurrences(of: "\r\n", with: "\n")
             loading = false
             textView?.string = text
+            textView?.undoManager?.removeAllActions()
             fileURL = url
             isDirty = false
+            ScrollSync.shared.reset()
             UserDefaults.standard.set(url.path, forKey: "MDitor.lastFile")
         } catch {
             let alert = NSAlert(error: error)
@@ -195,7 +214,8 @@ final class EditorState: ObservableObject {
             let s = tv.string as NSString
             let r = tv.selectedRange()
             let selected = r.length > 0 ? s.substring(with: r) : "粗体文本"
-            replace(r, in: tv, with: "**\(selected)**", select: NSRange(location: r.location + 2, length: selected.count))
+            let selLen = (selected as NSString).length
+            replace(r, in: tv, with: "**\(selected)**", select: NSRange(location: r.location + 2, length: selLen))
         }
     }
 
@@ -204,7 +224,8 @@ final class EditorState: ObservableObject {
             let s = tv.string as NSString
             let r = tv.selectedRange()
             let selected = r.length > 0 ? s.substring(with: r) : "斜体文本"
-            replace(r, in: tv, with: "*\(selected)*", select: NSRange(location: r.location + 1, length: selected.count))
+            let selLen = (selected as NSString).length
+            replace(r, in: tv, with: "*\(selected)*", select: NSRange(location: r.location + 1, length: selLen))
         }
     }
 
@@ -213,7 +234,8 @@ final class EditorState: ObservableObject {
             let s = tv.string as NSString
             let r = tv.selectedRange()
             let selected = r.length > 0 ? s.substring(with: r) : "代码"
-            replace(r, in: tv, with: "`\(selected)`", select: NSRange(location: r.location + 1, length: selected.count))
+            let selLen = (selected as NSString).length
+            replace(r, in: tv, with: "`\(selected)`", select: NSRange(location: r.location + 1, length: selLen))
         }
     }
 
@@ -226,12 +248,17 @@ final class EditorState: ObservableObject {
             let s = tv.string as NSString
             let r = tv.selectedRange()
             let range = r.length > 0 ? r : NSRange(location: r.location, length: 0)
-            let lineRange = s.lineRange(for: range)
+            var lineRange = s.lineRange(for: range)
+            // NSString.lineRange(for:) 包含末尾换行符；去掉末尾 \n 再拆分，避免误给下一行加前缀
+            if lineRange.length > 0 && s.substring(with: lineRange).hasSuffix("\n") {
+                lineRange.length -= 1
+            }
             let lines = s.substring(with: lineRange)
             let prefixed = lines.split(separator: "\n", omittingEmptySubsequences: false)
                 .map { prefix + String($0) }
                 .joined(separator: "\n")
-            replace(lineRange, in: tv, with: prefixed, select: NSRange(location: lineRange.location + prefix.count, length: 0))
+            let prefixLen = (prefix as NSString).length
+            replace(lineRange, in: tv, with: prefixed, select: NSRange(location: lineRange.location + prefixLen, length: 0))
         }
     }
 
@@ -240,7 +267,8 @@ final class EditorState: ObservableObject {
             let s = tv.string as NSString
             let r = tv.selectedRange()
             let selected = r.length > 0 ? s.substring(with: r) : "链接文字"
-            replace(r, in: tv, with: "[\(selected)](https://)", select: NSRange(location: r.location + selected.count + 3, length: 8))
+            let selLen = (selected as NSString).length
+            replace(r, in: tv, with: "[\(selected)](https://)", select: NSRange(location: r.location + selLen + 3, length: 8))
         }
     }
 
@@ -249,7 +277,8 @@ final class EditorState: ObservableObject {
             let s = tv.string as NSString
             let r = tv.selectedRange()
             let selected = r.length > 0 ? s.substring(with: r) : "图片描述"
-            replace(r, in: tv, with: "![\(selected)](https://)", select: NSRange(location: r.location + selected.count + 4, length: 8))
+            let selLen = (selected as NSString).length
+            replace(r, in: tv, with: "![\(selected)](https://)", select: NSRange(location: r.location + selLen + 4, length: 8))
         }
     }
 

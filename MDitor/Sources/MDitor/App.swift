@@ -38,7 +38,7 @@ struct MDitorApp: App {
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                 Divider()
                 Button("标题") { EditorState.shared.insertHeading() }
-                    .keyboardShortcut("h", modifiers: .command)
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("引用") { EditorState.shared.insertQuote() }
                     .keyboardShortcut("q", modifiers: [.command, .shift])
                 Button("列表项") { EditorState.shared.insertList() }
@@ -108,13 +108,13 @@ struct ContentView: View {
                     Button { editor.toggleCode() } label: { Label("代码", systemImage: "chevron.left.forwardslash.chevron.right") }
                         .help("行内代码 (⌘⇧K)")
                     Button { editor.insertHeading() } label: { Label("标题", systemImage: "textformat.size") }
-                        .help("标题 (⌘H)")
+                        .help("标题 (⌘⇧H)")
                     Button { editor.insertQuote() } label: { Label("引用", systemImage: "quote.opening") }
                         .help("引用 (⌘⇧Q)")
                     Button { editor.insertList() } label: { Label("列表", systemImage: "list.bullet") }
                         .help("列表 (⌘⇧L)")
                     Button { editor.insertLink() } label: { Label("链接", systemImage: "link") }
-                        .help("链接 (⌘U)")
+                        .help("链接 (⌘⇧U)")
                 }
                 Spacer()
                 Button {

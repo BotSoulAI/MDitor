@@ -10,12 +10,14 @@ public enum MarkdownToHTML {
                 let tag = "h\(min(max(level, 1), 6))"
                 body.append("<\(tag)>\(inlineHTML(text))</\(tag)>")
             case .paragraph(let text):
-                body.append("<p>\(inlineHTML(text))</p>")
+                let html = inlineHTML(text).replacingOccurrences(of: "\n", with: "<br>\n")
+                body.append("<p>\(html)</p>")
             case .code(let lang, let text):
                 let cls = lang.map { " class=\"language-\(escapeHTML($0))\"" } ?? ""
                 body.append("<pre><code\(cls)>\(escapeHTML(text))</code></pre>")
             case .quote(let text):
-                body.append("<blockquote><p>\(inlineHTML(text))</p></blockquote>")
+                let html = inlineHTML(text).replacingOccurrences(of: "\n", with: "<br>\n")
+                body.append("<blockquote><p>\(html)</p></blockquote>")
             case .unorderedList(let items):
                 body.append("<ul>\(items.map { "<li>\(inlineHTML($0))</li>" }.joined())</ul>")
             case .orderedList(let items):
@@ -31,8 +33,11 @@ public enum MarkdownToHTML {
                 for h in header { t += "<th>\(inlineHTML(h))</th>" }
                 t += "</tr></thead><tbody>"
                 for row in rows {
+                    let normalized = row.count >= header.count
+                        ? Array(row.prefix(header.count))
+                        : row + Array(repeating: "", count: header.count - row.count)
                     t += "<tr>"
-                    for cell in row { t += "<td>\(inlineHTML(cell))</td>" }
+                    for cell in normalized { t += "<td>\(inlineHTML(cell))</td>" }
                     t += "</tr>"
                 }
                 t += "</tbody></table>"
@@ -53,6 +58,7 @@ public enum MarkdownToHTML {
         th, td { border: 1px solid #e5e5ea; padding: 8px 12px; text-align: left; }
         th { background: #f5f5f7; }
         a { color: #0a66c2; }
+        img { max-width: 100%; height: auto; }
         hr { border: none; border-top: 1px solid #e5e5ea; margin: 2em 0; }
         .task-list { list-style: none; padding-left: 0; }
         """
@@ -76,6 +82,14 @@ public enum MarkdownToHTML {
     private static func inlineHTML(_ text: String) -> String {
         var out = ""
         for seg in InlineParser.parse(text) {
+            if seg.isImage {
+                if let url = seg.url, isSafeURL(url) {
+                    out += "<img src=\"\(escapeHTML(url))\" alt=\"\(escapeHTML(seg.text))\">"
+                } else {
+                    out += escapeHTML(seg.text)
+                }
+                continue
+            }
             var s = escapeHTML(seg.text)
             switch seg.style {
             case .bold: s = "<strong>\(s)</strong>"
@@ -84,7 +98,7 @@ public enum MarkdownToHTML {
             case .strike: s = "<del>\(s)</del>"
             case .normal: break
             }
-            if let url = seg.url {
+            if let url = seg.url, isSafeURL(url) {
                 s = "<a href=\"\(escapeHTML(url))\">\(s)</a>"
             }
             out += s
@@ -92,10 +106,25 @@ public enum MarkdownToHTML {
         return out
     }
 
+    private static func isSafeURL(_ url: String) -> Bool {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("#") || trimmed.hasPrefix("/") || trimmed.hasPrefix("./") || trimmed.hasPrefix("../") {
+            return true
+        }
+        if let colon = trimmed.firstIndex(of: ":") {
+            let scheme = String(trimmed[..<colon])
+            if scheme.contains("/") { return true }
+            return ["http", "https", "mailto"].contains(scheme)
+        }
+        return true
+    }
+
     public static func escapeHTML(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 }

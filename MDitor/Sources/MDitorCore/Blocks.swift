@@ -44,13 +44,21 @@ public enum MarkdownParser {
                 continue
             }
 
-            // 围栏代码块
+            // 围栏代码块（记录实际围栏字符与长度，闭合行需至少同等长度且无尾随内容）
             if line.hasPrefix("```") || line.hasPrefix("~~~") {
-                let fence = line.hasPrefix("```") ? "```" : "~~~"
-                let lang = line.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
+                let fenceChar: Character = line.hasPrefix("```") ? "`" : "~"
+                let fenceLen = line.prefix(while: { $0 == fenceChar }).count
+                let lang = line.dropFirst(fenceLen).trimmingCharacters(in: .whitespaces)
                 var code: [String] = []
                 i += 1
-                while i < n && !trim(lines[i]).hasPrefix(fence) {
+                while i < n {
+                    let trimmed = trim(lines[i])
+                    if trimmed.first == fenceChar {
+                        let closeLen = trimmed.prefix(while: { $0 == fenceChar }).count
+                        if closeLen >= fenceLen && trimmed.dropFirst(closeLen).trimmingCharacters(in: .whitespaces).isEmpty {
+                            break
+                        }
+                    }
                     code.append(lines[i])
                     i += 1
                 }
@@ -59,15 +67,11 @@ public enum MarkdownParser {
                 continue
             }
 
-            // 标题
-            if raw.hasPrefix("#") {
-                let hashCount = raw.prefix(while: { $0 == "#" }).count
-                if hashCount <= 6 {
-                    let content = trim(String(raw.dropFirst(hashCount)))
-                    blocks.append(.heading(level: hashCount, text: content))
-                    i += 1
-                    continue
-                }
+            // 标题（# 后必须为空格、制表符或行尾，避免误判 #tag / #include）
+            if let (level, content) = parseHeading(raw) {
+                blocks.append(.heading(level: level, text: content))
+                i += 1
+                continue
             }
 
             // 分隔线
@@ -88,31 +92,39 @@ public enum MarkdownParser {
                 continue
             }
 
-            // 无序列表 / 任务清单
+            // 无序列表 / 任务清单（支持混排：类型切换时自动分段，避免丢失普通列表项）
             if isBullet(line) {
                 var items: [String] = []
                 var tasks: [TaskItem] = []
-                var isTask = false
+
+                func flushLists() {
+                    if !items.isEmpty {
+                        blocks.append(.unorderedList(items))
+                        items.removeAll()
+                    }
+                    if !tasks.isEmpty {
+                        blocks.append(.taskList(tasks))
+                        tasks.removeAll()
+                    }
+                }
+
                 while i < n {
                     let t = trim(lines[i])
                     guard isBullet(t) else { break }
-                    var content = String(t.dropFirst(2))
+                    let content = String(t.dropFirst(2))
                     if content.hasPrefix("[ ] ") {
+                        if !items.isEmpty { flushLists() }
                         tasks.append(TaskItem(checked: false, text: String(content.dropFirst(4))))
-                        isTask = true
                     } else if content.hasPrefix("[x] ") || content.hasPrefix("[X] ") {
+                        if !items.isEmpty { flushLists() }
                         tasks.append(TaskItem(checked: true, text: String(content.dropFirst(4))))
-                        isTask = true
                     } else {
+                        if !tasks.isEmpty { flushLists() }
                         items.append(content)
                     }
                     i += 1
                 }
-                if isTask {
-                    blocks.append(.taskList(tasks))
-                } else {
-                    blocks.append(.unorderedList(items))
-                }
+                flushLists()
                 continue
             }
 
@@ -129,7 +141,7 @@ public enum MarkdownParser {
                 continue
             }
 
-            // 表格（需要下一行是分隔行）
+            // 表格（需要下一行是合法分隔行）
             if line.hasPrefix("|") && i + 1 < n && isTableSeparator(lines[i + 1]) {
                 let header = parseRow(line)
                 i += 2
@@ -152,7 +164,7 @@ public enum MarkdownParser {
                 let tt = trim(t)
                 if tt.isEmpty { break }
                 if tt.hasPrefix("```") || tt.hasPrefix("~~~") { break }
-                if t.hasPrefix("#") && tt.prefix(while: { $0 == "#" }).count <= 6 { break }
+                if parseHeading(t) != nil { break }
                 if t.hasPrefix(">") { break }
                 if isBullet(tt) || isOrderedStart(tt) { break }
                 if tt == "---" || tt == "***" || tt == "___" { break }
@@ -163,6 +175,15 @@ public enum MarkdownParser {
             blocks.append(.paragraph(para.joined(separator: "\n")))
         }
         return blocks
+    }
+
+    private static func parseHeading(_ raw: String) -> (Int, String)? {
+        guard raw.hasPrefix("#") else { return nil }
+        let hashCount = raw.prefix(while: { $0 == "#" }).count
+        guard hashCount >= 1 && hashCount <= 6 else { return nil }
+        let rest = raw.dropFirst(hashCount)
+        guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
+        return (hashCount, rest.trimmingCharacters(in: .whitespaces))
     }
 
     private static func isBullet(_ s: String) -> Bool {
@@ -185,15 +206,45 @@ public enum MarkdownParser {
 
     private static func isTableSeparator(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespaces)
-        guard t.contains("-") else { return false }
+        guard t.contains("|"), t.contains("-") else { return false }
         let allowed = CharacterSet(charactersIn: "|:- ")
-        return t.rangeOfCharacter(from: allowed.inverted) == nil
+        guard t.rangeOfCharacter(from: allowed.inverted) == nil else { return false }
+        let cells = parseRow(t)
+        return !cells.isEmpty && cells.allSatisfy { !$0.isEmpty && $0.contains("-") }
     }
 
     private static func parseRow(_ s: String) -> [String] {
         var t = s.trimmingCharacters(in: .whitespaces)
         if t.hasPrefix("|") { t.removeFirst() }
-        if t.hasSuffix("|") { t.removeLast() }
-        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        if t.hasSuffix("|") && !t.hasSuffix("\\|") { t.removeLast() }
+        var cells: [String] = []
+        var current = ""
+        var inCode = false
+        let chars = Array(t)
+        var idx = 0
+        while idx < chars.count {
+            let c = chars[idx]
+            if !inCode && c == "\\" && idx + 1 < chars.count && chars[idx + 1] == "|" {
+                current.append("|")
+                idx += 2
+                continue
+            }
+            if c == "`" {
+                inCode.toggle()
+                current.append(c)
+                idx += 1
+                continue
+            }
+            if c == "|" && !inCode {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                idx += 1
+                continue
+            }
+            current.append(c)
+            idx += 1
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 }
